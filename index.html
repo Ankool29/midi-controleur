@@ -118,6 +118,7 @@ button.danger{background:transparent;color:var(--danger);border-color:var(--dang
   <div class="row"><label>Sortie MIDI</label><select id="outSel"></select></div>
   <div class="row"><label>Entrée (retour)</label><select id="inSel"></select></div>
   <div class="row"><label>Colonnes grille</label><select id="colsSel"></select></div>
+  <div class="row"><label>Vibrations</label><select id="hapSel"><option value="0">Désactivées</option><option value="1">Légères</option><option value="2">Fortes</option></select></div>
   <p class="hint" id="midiHint"></p>
   <h3 style="margin-top:16px">Page</h3>
   <div class="row"><label>Nom</label><input id="pageName"></div>
@@ -223,6 +224,14 @@ const esc=s=>String(s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
 const scale=(c,v)=>Math.round(c.min+clamp(v)*(c.max-c.min));
 
+// ---------- haptique ----------
+let hapLast=0;
+function hap(ms,force){ // ms = durée de base ; multipliée selon le réglage
+  const k=S.hap??1;if(!k||!navigator.vibrate)return;
+  const t=performance.now();if(!force&&t-hapLast<22)return;hapLast=t;
+  try{navigator.vibrate(Math.round(ms*(k===2?2.2:1)))}catch(e){}
+}
+
 // ---------- render ----------
 function layout(){
   const W=stage.clientWidth;cell=Math.floor(W/S.cols);
@@ -321,7 +330,7 @@ board.addEventListener('pointerdown',e=>{
   el.setPointerCapture(e.pointerId);
   const a={c,el,startY:e.clientY,startV:c.v};active.set(e.pointerId,a);
   if(c.type==='button'||c.type==='pad')press(c,true);else setFromPointer(a,e);
-  if(navigator.vibrate&&(c.type==='button'||c.type==='pad'))navigator.vibrate(8);
+  if(c.type==='button'||c.type==='pad')hap(10,true);
 });
 board.addEventListener('pointermove',e=>{
   if(drag){
@@ -401,8 +410,9 @@ $('#tabs').addEventListener('click',e=>{const t=e.target.closest('.tab');if(!t)r
 $('#editBtn').onclick=()=>{editing=!editing;selId=null;$('#editBtn').classList.toggle('on',editing);$('#editBtn').textContent=editing?'Terminé':'Éditer';$('#addBtn').style.display=editing?'':'none';render();if(editing)toast(page().kind==='e16'?'Touche un encodeur pour le régler · touche l\'écran pour la scène':'Glisse pour déplacer · coin orange pour redimensionner · touche pour régler')};
 $('#addBtn').onclick=()=>$('#addModal').classList.add('on');
 document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{closeModals();addControl(b.dataset.add)});
-$('#menuBtn').onclick=()=>{$('#pageName').value=page().name;$('#colsSel').value=S.cols;$('#menuModal').classList.add('on')};
+$('#menuBtn').onclick=()=>{$('#pageName').value=page().name;$('#colsSel').value=S.cols;$('#hapSel').value=S.hap??1;$('#menuModal').classList.add('on')};
 $('#colsSel').innerHTML=[4,5,6,7,8,9,10,12,14,16].map(n=>`<option>${n}</option>`).join('');
+$('#hapSel').onchange=e=>{S.hap=+e.target.value;save();hap(30)};
 $('#colsSel').onchange=e=>{S.cols=+e.target.value;for(const p of S.pages)for(const c of (p.controls||[])){c.w=Math.min(c.w,S.cols);c.x=Math.min(c.x,S.cols-c.w)}render();save()};
 $('#outSel').onchange=e=>setOut(midi&&midi.outputs.get(e.target.value)||null);
 $('#inSel').onchange=e=>setIn(midi&&midi.inputs.get(e.target.value)||null);
@@ -479,6 +489,7 @@ function renderE16(){
   grid.addEventListener('pointerdown',encDown);grid.addEventListener('pointermove',encMove);
   grid.addEventListener('pointerup',encUp);grid.addEventListener('pointercancel',encUp);
   $('#oled').onclick=()=>{if(editing)openSceneEditor()};
+  board.querySelector('.etools').addEventListener('pointerdown',e=>{if(e.target.closest('button'))hap(10,true)});
   board.querySelectorAll('[data-sc]').forEach(b=>b.onclick=()=>{P.scene=+b.dataset.sc;eLast=-1;renderE16();save()});
   board.querySelectorAll('[data-sn]').forEach(snapBtn);
   $('#morph').oninput=e=>{P.morph=+e.target.value;oled('Fondu '+P.morph.toFixed(1)+' s');save()};
@@ -518,7 +529,13 @@ function encMove(ev){
   if(!T.moved&&Math.abs(ev.clientY-T.y)<6)return;
   T.moved=true;
   const dy=T.lastY-ev.clientY;T.lastY=ev.clientY;
+  const before=T.e.v;
   setEnc(T.e,T.e.v+dy*(eFine?0.0007:0.0045));
+  // crans : un « clic » tous les 8 pas (1 pas en réglage fin), choc plus fort en butée
+  const step=eFine?1:8,m=Math.round(T.e.v*127),dt=Math.floor(m/step);
+  if((T.e.v===0||T.e.v===1)&&before!==T.e.v)hap(28,true);
+  else if(T.det!==undefined&&dt!==T.det)hap(eFine?5:7);
+  T.det=dt;
   if(T.rec)T.rec.push([performance.now()-T.t0,T.e.v]);
   paintEnc(T.i,T.P,T.s);
 }
@@ -528,6 +545,7 @@ function encUp(ev){
   board.querySelector(`.enc[data-i="${T.i}"]`)?.classList.remove('touch');
   const now=performance.now(),e=T.e;
   if(!T.moved){ // appui = « push » de l'encodeur
+    hap(14,true);
     if(e.push==='reset')setEnc(e,e.def);
     else if(e.push==='toggle'){if(e.v>0){e._mem=e.v;setEnc(e,0)}else setEnc(e,e._mem||1)}
   }else if(T.rec&&now-T.t0>250){
@@ -535,7 +553,7 @@ function encUp(ev){
     const dur=now-T.t0;let len=dur;
     if(bpm){const beat=60000/bpm;len=Math.max(1,Math.round(dur/beat))*beat}
     loops.set(lkey(T.P,T.s,T.i),{P:T.P,s:T.s,i:T.i,e,pts:T.rec,dur,len,start:now});
-    eRecArm=false;$('#eRec')?.classList.remove('on');
+    eRecArm=false;$('#eRec')?.classList.remove('on');hap(20,true);
     oled('Boucle '+(len/1000).toFixed(2)+' s'+(bpm?' ('+Math.round(len/(60000/bpm))+' temps)':''));kick();
   }
   paintEnc(T.i,T.P,T.s);save();
@@ -550,7 +568,7 @@ function snapBtn(b){
 function storeSnap(k){
   curScene().snaps[k]=curScene().enc.map(e=>e.v);save();
   board.querySelector(`[data-sn="${k}"]`)?.classList.add('full');
-  oled('Instantané '+'ABCD'[k]+' enregistré');if(navigator.vibrate)navigator.vibrate(20);
+  oled('Instantané '+'ABCD'[k]+' enregistré');hap(40,true);
 }
 function recallSnap(k){
   const P=page(),s=P.scene,sc=P.scenes[s],to=sc.snaps[k];
