@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#101216">
+<title>Contrôleur MIDI</title>
+<style>
+:root{--bg:#101216;--panel:#1a1d23;--line:#2a2f38;--txt:#e8eaee;--dim:#8b93a1;--acc:#4cc2ff;--danger:#ff5a5f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:14px/1.3 system-ui,-apple-system,Roboto,sans-serif;overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+#app{display:flex;flex-direction:column;height:100%;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#bar{display:flex;align-items:center;gap:6px;padding:6px;background:var(--panel);border-bottom:1px solid var(--line);flex:none}
+#tabs{display:flex;gap:4px;overflow-x:auto;flex:1;scrollbar-width:none}
+#tabs::-webkit-scrollbar{display:none}
+.tab{padding:7px 12px;border-radius:8px;background:#22262e;color:var(--dim);white-space:nowrap;border:1px solid transparent}
+.tab.on{color:var(--txt);border-color:var(--acc)}
+button{font:inherit;color:var(--txt);background:#262a33;border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+button.primary{background:var(--acc);color:#001018;border-color:var(--acc);font-weight:600}
+button.danger{background:transparent;color:var(--danger);border-color:var(--danger)}
+#dot{width:10px;height:10px;border-radius:50%;background:#555;flex:none}
+#dot.ok{background:#3ddc84;box-shadow:0 0 6px #3ddc84}
+#editBtn.on{background:#ffb02e;color:#201400;border-color:#ffb02e;font-weight:600}
+#stage{position:relative;flex:1;overflow:hidden;touch-action:none}
+#board{position:absolute;inset:0}
+#board.edit{background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:var(--cell) var(--cell)}
+#status{position:absolute;left:8px;bottom:6px;font-size:11px;color:var(--dim);pointer-events:none;font-family:ui-monospace,monospace}
+.ctl{position:absolute;padding:4px;touch-action:none}
+.ctl .in{position:relative;width:100%;height:100%;border-radius:12px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
+.ctl .lbl{position:absolute;left:0;right:0;top:4px;text-align:center;font-size:11px;color:var(--dim);pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px;z-index:2}
+.ctl .val{position:absolute;left:0;right:0;bottom:4px;text-align:center;font-size:11px;font-family:ui-monospace,monospace;pointer-events:none;z-index:2}
+.fill{position:absolute;left:0;bottom:0;width:100%;opacity:.85;border-radius:0 0 11px 11px}
+.fill.h{top:0;height:100%!important;border-radius:11px 0 0 11px}
+.btn .in{display:flex;align-items:center;justify-content:center;transition:background .05s}
+.knob svg{position:absolute;inset:18px 6px 18px 6px;width:calc(100% - 12px);height:calc(100% - 36px)}
+.xy .dotp{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;pointer-events:none;box-shadow:0 0 12px currentColor}
+.xy .cross{position:absolute;pointer-events:none;opacity:.35}
+.edit .ctl .in{border-style:dashed;border-color:#ffb02e88}
+.edit .ctl.sel .in{border:2px solid #ffb02e}
+.handle{display:none;position:absolute;right:2px;bottom:2px;width:26px;height:26px;border-radius:6px;background:#ffb02e;z-index:5}
+.handle::after{content:"";position:absolute;inset:7px;border-right:2px solid #201400;border-bottom:2px solid #201400}
+.edit .handle{display:block}
+.modal{position:fixed;inset:0;background:#000a;display:none;align-items:flex-end;justify-content:center;z-index:50}
+.modal.on{display:flex}
+.sheet{background:var(--panel);width:100%;max-width:520px;max-height:88%;overflow:auto;border-radius:16px 16px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.sheet h3{margin:0 0 10px;font-size:16px}
+.row{display:flex;gap:8px;align-items:center;margin:8px 0}
+.row label{flex:0 0 110px;color:var(--dim)}
+.row input,.row select{flex:1;min-width:0;font:inherit;color:var(--txt);background:#111318;border:1px solid var(--line);border-radius:8px;padding:8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.colors{display:flex;gap:8px;flex-wrap:wrap}
+.sw{width:30px;height:30px;border-radius:50%;border:2px solid transparent}
+.sw.on{border-color:#fff}
+.actions{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.actions button{flex:1}
+.hint{color:var(--dim);font-size:12px;margin:6px 0}
+#toast{position:fixed;left:50%;top:60px;transform:translateX(-50%);background:#000c;padding:8px 14px;border-radius:20px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:60}
+#toast.on{opacity:1}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="bar">
+    <span id="dot" title="MIDI"></span>
+    <div id="tabs"></div>
+    <button id="addBtn" style="display:none">＋</button>
+    <button id="editBtn">Éditer</button>
+    <button id="menuBtn">☰</button>
+  </div>
+  <div id="stage"><div id="board"></div><div id="status">—</div></div>
+</div>
+
+<div class="modal" id="addModal"><div class="sheet">
+  <h3>Ajouter un contrôle</h3>
+  <div class="grid2">
+    <button data-add="fader">Fader</button>
+    <button data-add="knob">Potard</button>
+    <button data-add="button">Bouton</button>
+    <button data-add="pad">Pad (note)</button>
+    <button data-add="xy">Pad XY</button>
+  </div>
+  <div class="actions"><button data-close>Annuler</button></div>
+</div></div>
+
+<div class="modal" id="editModal"><div class="sheet" id="editSheet"></div></div>
+
+<div class="modal" id="menuModal"><div class="sheet">
+  <h3>Réglages</h3>
+  <div class="row"><label>Sortie MIDI</label><select id="outSel"></select></div>
+  <div class="row"><label>Entrée (retour)</label><select id="inSel"></select></div>
+  <div class="row"><label>Colonnes grille</label><select id="colsSel"></select></div>
+  <p class="hint" id="midiHint"></p>
+  <h3 style="margin-top:16px">Page</h3>
+  <div class="row"><label>Nom</label><input id="pageName"></div>
+  <div class="actions">
+    <button id="pageAdd">Nouvelle page</button>
+    <button id="pageDup">Dupliquer</button>
+    <button id="pageDel" class="danger">Supprimer</button>
+  </div>
+  <h3 style="margin-top:16px">Disposition</h3>
+  <div class="actions">
+    <button id="exportBtn">Exporter</button>
+    <button id="importBtn">Importer</button>
+    <button id="fsBtn">Plein écran</button>
+  </div>
+  <div class="actions"><button id="resetBtn" class="danger">Tout réinitialiser</button></div>
+  <input type="file" id="fileIn" accept=".json,application/json" style="display:none">
+  <div class="actions"><button data-close class="primary">Fermer</button></div>
+</div></div>
+
+<div id="toast"></div>
+
+<script>
+'use strict';
+const KEY='midictl.v1';
+const COLORS=['#4cc2ff','#3ddc84','#ffb02e','#ff5a5f','#b388ff','#ff7eb6','#e8eaee'];
+const TYPES={
+  fader:{name:'Fader',w:1,h:4},
+  knob:{name:'Potard',w:2,h:2},
+  button:{name:'Bouton',w:2,h:1},
+  pad:{name:'Pad',w:2,h:2},
+  xy:{name:'Pad XY',w:4,h:4}
+};
+const $=s=>document.querySelector(s);
+const board=$('#board'),stage=$('#stage');
+let midi=null,out=null,inp=null,editing=false,selId=null,cell=50;
+
+// ---------- state ----------
+function uid(){return Math.random().toString(36).slice(2,9)}
+function mk(type,x,y,o={}){
+  const t=TYPES[type];
+  return Object.assign({id:uid(),type,x,y,w:t.w,h:t.h,label:t.name,color:COLORS[0],ch:1,
+    msg:type==='pad'?'note':'cc',num:20,num2:21,min:0,max:127,mode:type==='pad'?'momentary':'toggle',
+    v:0,v2:0},o);
+}
+function defaultState(){
+  const c=[];
+  for(let i=0;i<6;i++)c.push(mk('fader',i,0,{label:'P'+(i+1),num:20+i,h:5,color:COLORS[i%6]}));
+  for(let i=0;i<6;i++)c.push(mk('button',i,5,{w:1,label:'M'+(i+1),num:30+i,color:COLORS[3]}));
+  c.push(mk('knob',6,0,{label:'Reverb',num:40,color:COLORS[4]}));
+  c.push(mk('knob',6,2,{label:'Delay',num:41,color:COLORS[5]}));
+  return {cols:8,cur:0,outId:'',inId:'',pages:[{name:'Bluebox',controls:c},{name:'Page 2',controls:[]}]};
+}
+let S;
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){S=null}
+if(!S||!Array.isArray(S.pages)||!S.pages.length)S=defaultState();
+let saveT=0;
+function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}},300)}
+const page=()=>S.pages[Math.min(S.cur,S.pages.length-1)];
+const find=id=>page().controls.find(c=>c.id===id);
+
+// ---------- MIDI ----------
+function status(t){$('#status').textContent=t}
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),1600)}
+async function initMidi(){
+  if(!navigator.requestMIDIAccess){$('#midiHint').textContent='Web MIDI indisponible : ouvre la page dans Chrome (en https).';status('Web MIDI indisponible');return}
+  try{
+    midi=await navigator.requestMIDIAccess({sysex:false});
+    midi.onstatechange=refreshPorts;refreshPorts();
+  }catch(e){$('#midiHint').textContent='Accès MIDI refusé : autorise-le dans les réglages du site.';status('MIDI refusé')}
+}
+function refreshPorts(){
+  if(!midi)return;
+  const outs=[...midi.outputs.values()],ins=[...midi.inputs.values()];
+  const os=$('#outSel'),is=$('#inSel');
+  os.innerHTML='<option value="">— aucune —</option>'+outs.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  is.innerHTML='<option value="">— aucune —</option>'+ins.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  // auto-pick: saved id, else something named bluebox, else first
+  let o=outs.find(p=>p.id===S.outId)||outs.find(p=>/blue/i.test(p.name))||outs[0]||null;
+  let i=ins.find(p=>p.id===S.inId)||ins.find(p=>/blue/i.test(p.name))||null;
+  setOut(o);setIn(i);
+  $('#midiHint').textContent=outs.length?'':'Aucun appareil MIDI détecté. Branche le Bluebox (port EXT, firmware 1.5.1+).';
+}
+function setOut(p){out=p;$('#outSel').value=p?p.id:'';if(p)S.outId=p.id;$('#dot').classList.toggle('ok',!!p);status(p?'→ '+p.name:'Pas de sortie MIDI');save()}
+function setIn(p){if(inp)inp.onmidimessage=null;inp=p;$('#inSel').value=p?p.id:'';S.inId=p?p.id:'';if(p)p.onmidimessage=onIn;save()}
+function send(bytes){if(out){try{out.send(bytes)}catch(e){}}status((out?'':'(pas de sortie) ')+bytes.map(b=>b.toString(16).padStart(2,'0')).join(' ')+'  '+describe(bytes))}
+function describe(b){const t=b[0]&0xf0,ch=(b[0]&15)+1;return t===0xB0?`CC${b[1]}=${b[2]} ch${ch}`:t===0x90?`Note ${b[1]} on ch${ch}`:`Note ${b[1]} off ch${ch}`}
+function cc(ch,n,v){send([0xB0|(ch-1),n&127,v&127])}
+function note(ch,n,on,vel=127){send([(on?0x90:0x80)|(ch-1),n&127,on?vel:0])}
+function onIn(e){ // retour : met à jour les contrôles sans renvoyer
+  const [s,a,b]=e.data,t=s&0xf0,ch=(s&15)+1;
+  if(t!==0xB0)return;
+  for(const c of page().controls){
+    if(c.ch!==ch||c.msg!=='cc')continue;
+    const r=c.max-c.min||1;
+    if(c.num===a){c.v=c.type==='button'?(b>=(c.min+c.max)/2?1:0):(b-c.min)/r;paint(c)}
+    else if(c.type==='xy'&&c.num2===a){c.v2=(b-c.min)/r;paint(c)}
+  }
+}
+const esc=s=>String(s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const scale=(c,v)=>Math.round(c.min+clamp(v)*(c.max-c.min));
+
+// ---------- render ----------
+function layout(){
+  const W=stage.clientWidth;cell=Math.floor(W/S.cols);
+  board.style.setProperty('--cell',cell+'px');
+}
+function render(){
+  layout();
+  $('#tabs').innerHTML=S.pages.map((p,i)=>`<div class="tab${i===S.cur?' on':''}" data-p="${i}">${esc(p.name)}</div>`).join('');
+  board.classList.toggle('edit',editing);
+  board.innerHTML='';
+  for(const c of page().controls){
+    const d=document.createElement('div');
+    d.className='ctl '+c.type+(c.id===selId?' sel':'');d.dataset.id=c.id;
+    d.style.cssText=`left:${c.x*cell}px;top:${c.y*cell}px;width:${c.w*cell}px;height:${c.h*cell}px`;
+    d.innerHTML=`<div class="in"><div class="lbl">${esc(c.label)}</div>${inner(c)}<div class="val"></div></div><div class="handle"></div>`;
+    board.appendChild(d);paint(c);
+  }
+}
+function inner(c){
+  if(c.type==='fader')return `<div class="fill${c.w>c.h?' h':''}"></div>`;
+  if(c.type==='knob')return `<svg viewBox="0 0 100 100"><path d="${arc(0,1)}" stroke="#2a2f38" stroke-width="10" fill="none" stroke-linecap="round"/><path class="ka" stroke-width="10" fill="none" stroke-linecap="round"/><line class="kn" x1="50" y1="50" stroke-width="6" stroke-linecap="round"/></svg>`;
+  if(c.type==='xy')return `<div class="cross" style="left:0;right:0;height:1px"></div><div class="cross" style="top:0;bottom:0;width:1px"></div><div class="dotp"></div>`;
+  return '';
+}
+function ang(v){return (-135+270*v)*Math.PI/180}
+function pt(v,r=38){const a=ang(v);return [50+r*Math.sin(a),50-r*Math.cos(a)]}
+function arc(a,b){if(b-a<0.001)return '';const [x1,y1]=pt(a),[x2,y2]=pt(b);return `M${x1} ${y1}A38 38 0 ${(b-a)*270>180?1:0} 1 ${x2} ${y2}`}
+function paint(c){
+  const d=board.querySelector(`[data-id="${c.id}"]`);if(!d)return;
+  const val=d.querySelector('.val');
+  if(c.type==='fader'){
+    const f=d.querySelector('.fill');f.style.background=c.color;
+    if(c.w>c.h){f.style.width=(c.v*100)+'%'}else{f.style.height=(c.v*100)+'%'}
+    val.textContent=scale(c,c.v);
+  }else if(c.type==='knob'){
+    const a=d.querySelector('.ka');a.setAttribute('d',arc(0,c.v));a.setAttribute('stroke',c.color);
+    const n=d.querySelector('.kn'),[x,y]=pt(c.v,30);n.setAttribute('x2',x);n.setAttribute('y2',y);n.setAttribute('stroke',c.color);
+    val.textContent=scale(c,c.v);
+  }else if(c.type==='button'||c.type==='pad'){
+    const on=c.v>0;d.querySelector('.in').style.background=on?c.color:'';
+    d.querySelector('.lbl').style.color=on?'#000':'';d.querySelector('.lbl').style.top=c.h<2?'50%':'4px';
+    d.querySelector('.lbl').style.transform=c.h<2?'translateY(-50%)':'';
+    val.textContent=c.h<2?'':(c.msg==='note'?'N'+c.num:'CC'+c.num);
+  }else if(c.type==='xy'){
+    const p=d.querySelector('.dotp');p.style.background=c.color;p.style.color=c.color;
+    p.style.left=(c.v*100)+'%';p.style.top=((1-c.v2)*100)+'%';
+    const cr=d.querySelectorAll('.cross');cr[0].style.top=((1-c.v2)*100)+'%';cr[0].style.background=c.color;cr[1].style.left=(c.v*100)+'%';cr[1].style.background=c.color;
+    val.textContent=scale(c,c.v)+' / '+scale(c,c.v2);
+  }
+}
+
+// ---------- play interaction ----------
+const active=new Map(); // pointerId -> {c,el,startY,startV}
+function fire(c,prev,prev2){
+  if(c.type==='fader'||c.type==='knob'){const a=scale(c,prev),b=scale(c,c.v);if(a!==b)cc(c.ch,c.num,b)}
+  else if(c.type==='xy'){
+    if(scale(c,prev)!==scale(c,c.v))cc(c.ch,c.num,scale(c,c.v));
+    if(scale(c,prev2)!==scale(c,c.v2))cc(c.ch,c.num2,scale(c,c.v2));
+  }
+}
+function setFromPointer(a,e){
+  const c=a.c,r=a.el.querySelector('.in').getBoundingClientRect(),pv=c.v,pv2=c.v2;
+  if(c.type==='fader'){c.v=c.w>c.h?clamp((e.clientX-r.left)/r.width):clamp(1-(e.clientY-r.top)/r.height)}
+  else if(c.type==='knob'){c.v=clamp(a.startV+(a.startY-e.clientY)/(r.height*1.5))}
+  else if(c.type==='xy'){c.v=clamp((e.clientX-r.left)/r.width);c.v2=clamp(1-(e.clientY-r.top)/r.height)}
+  fire(c,pv,pv2);paint(c);
+}
+function press(c,down){
+  if(c.msg==='note'){
+    if(c.mode==='toggle'){if(!down)return;c.v=c.v?0:1;note(c.ch,c.num,!!c.v,c.max)}
+    else{c.v=down?1:0;note(c.ch,c.num,down,c.max)}
+  }else{
+    if(c.mode==='toggle'){if(!down)return;c.v=c.v?0:1}else c.v=down?1:0;
+    cc(c.ch,c.num,c.v?c.max:c.min);
+  }
+  paint(c);
+}
+
+// ---------- edit interaction ----------
+let drag=null;
+function cellsFree(c,x,y,w,h){return x>=0&&y>=0&&x+w<=S.cols}
+board.addEventListener('pointerdown',e=>{
+  const el=e.target.closest('.ctl');if(!el)return;
+  const c=find(el.dataset.id);if(!c)return;
+  e.preventDefault();
+  if(editing){
+    el.setPointerCapture(e.pointerId);
+    drag={c,el,mode:e.target.classList.contains('handle')?'resize':'move',sx:e.clientX,sy:e.clientY,ox:c.x,oy:c.y,ow:c.w,oh:c.h,moved:false};
+    selId=c.id;board.querySelectorAll('.ctl.sel').forEach(n=>n.classList.remove('sel'));el.classList.add('sel');
+    return;
+  }
+  el.setPointerCapture(e.pointerId);
+  const a={c,el,startY:e.clientY,startV:c.v};active.set(e.pointerId,a);
+  if(c.type==='button'||c.type==='pad')press(c,true);else setFromPointer(a,e);
+  if(navigator.vibrate&&(c.type==='button'||c.type==='pad'))navigator.vibrate(8);
+});
+board.addEventListener('pointermove',e=>{
+  if(drag){
+    const dx=Math.round((e.clientX-drag.sx)/cell),dy=Math.round((e.clientY-drag.sy)/cell),c=drag.c;
+    if(Math.abs(e.clientX-drag.sx)+Math.abs(e.clientY-drag.sy)>8)drag.moved=true;
+    if(drag.mode==='move'){c.x=clamp(drag.ox+dx,0,S.cols-c.w);c.y=Math.max(0,drag.oy+dy)}
+    else{c.w=clamp(drag.ow+dx,1,S.cols-c.x);c.h=Math.max(1,drag.oh+dy)}
+    drag.el.style.cssText=`left:${c.x*cell}px;top:${c.y*cell}px;width:${c.w*cell}px;height:${c.h*cell}px`;
+    return;
+  }
+  const a=active.get(e.pointerId);if(!a)return;
+  if(a.c.type!=='button'&&a.c.type!=='pad')setFromPointer(a,e);
+});
+function up(e){
+  if(drag){const d=drag;drag=null;if(!d.moved&&d.mode==='move')openEditor(d.c);else{if(d.mode==='resize')render();save()}return}
+  const a=active.get(e.pointerId);if(!a)return;active.delete(e.pointerId);
+  if(a.c.type==='button'||a.c.type==='pad')press(a.c,false);
+  save();
+}
+board.addEventListener('pointerup',up);board.addEventListener('pointercancel',up);
+
+function freeSpot(w,h){
+  const cs=page().controls;
+  for(let y=0;y<200;y++)for(let x=0;x+w<=S.cols;x++){
+    if(!cs.some(c=>x<c.x+c.w&&x+w>c.x&&y<c.y+c.h&&y+h>c.y))return [x,y];
+  }
+  return [0,0];
+}
+function addControl(type){
+  const t=TYPES[type],w=Math.min(t.w,S.cols),[x,y]=freeSpot(w,t.h);
+  const used=new Set(page().controls.flatMap(c=>[c.num,c.num2]));
+  let n=20;while(used.has(n)&&n<119)n++;
+  const c=mk(type,x,y,{w,num:n,num2:type==='xy'?n+1:21,color:COLORS[page().controls.length%COLORS.length]});
+  if(type==='pad'){c.num=36+page().controls.filter(k=>k.type==='pad').length}
+  page().controls.push(c);selId=c.id;render();save();
+}
+
+// ---------- editor sheet ----------
+function openEditor(c){
+  const isBtn=c.type==='button'||c.type==='pad',isNote=c.msg==='note';
+  const chOpts=[...Array(16)].map((_,i)=>`<option${c.ch===i+1?' selected':''}>${i+1}</option>`).join('');
+  $('#editSheet').innerHTML=`
+    <h3>${TYPES[c.type].name}</h3>
+    <div class="row"><label>Nom</label><input id="e_label" value="${esc(c.label)}"></div>
+    <div class="row"><label>Canal MIDI</label><select id="e_ch">${chOpts}</select></div>
+    ${isBtn?`<div class="row"><label>Message</label><select id="e_msg"><option value="cc"${!isNote?' selected':''}>Control Change</option><option value="note"${isNote?' selected':''}>Note</option></select></div>
+    <div class="row"><label>Mode</label><select id="e_mode"><option value="momentary"${c.mode==='momentary'?' selected':''}>Momentané</option><option value="toggle"${c.mode==='toggle'?' selected':''}>Bascule</option></select></div>`:''}
+    <div class="row"><label id="e_numL">${isNote?'Note':(c.type==='xy'?'CC axe X':'Numéro CC')}</label><input id="e_num" type="number" min="0" max="127" value="${c.num}"></div>
+    ${c.type==='xy'?`<div class="row"><label>CC axe Y</label><input id="e_num2" type="number" min="0" max="127" value="${c.num2}"></div>`:''}
+    <div class="row"><label id="e_minL">${isNote?'—':'Valeur min'}</label><input id="e_min" type="number" min="0" max="127" value="${c.min}"${isNote?' disabled':''}></div>
+    <div class="row"><label>${isNote?'Vélocité':'Valeur max'}</label><input id="e_max" type="number" min="0" max="127" value="${c.max}"></div>
+    <div class="row"><label>Couleur</label><div class="colors">${COLORS.map(k=>`<div class="sw${k===c.color?' on':''}" data-c="${k}" style="background:${k}"></div>`).join('')}</div></div>
+    <div class="actions"><button id="e_dup">Dupliquer</button><button id="e_del" class="danger">Supprimer</button></div>
+    <div class="actions"><button id="e_ok" class="primary">OK</button></div>`;
+  const sh=$('#editSheet');
+  sh.querySelectorAll('.sw').forEach(s=>s.onclick=()=>{sh.querySelectorAll('.sw').forEach(x=>x.classList.remove('on'));s.classList.add('on')});
+  const msgSel=sh.querySelector('#e_msg');
+  if(msgSel)msgSel.onchange=()=>{const n=msgSel.value==='note';$('#e_numL').textContent=n?'Note':'Numéro CC';$('#e_min').disabled=n};
+  const int=(id,d)=>{const v=parseInt(sh.querySelector(id)?.value,10);return isNaN(v)?d:clamp(v,0,127)};
+  $('#e_ok').onclick=()=>{
+    c.label=$('#e_label').value.slice(0,24);c.ch=+$('#e_ch').value;
+    if(msgSel){c.msg=msgSel.value;c.mode=$('#e_mode').value;c.v=0}
+    c.num=int('#e_num',c.num);if(c.type==='xy')c.num2=int('#e_num2',c.num2);
+    c.min=int('#e_min',c.min);c.max=int('#e_max',c.max);
+    c.color=sh.querySelector('.sw.on')?.dataset.c||c.color;
+    closeModals();render();save();
+  };
+  $('#e_del').onclick=()=>{page().controls=page().controls.filter(k=>k!==c);selId=null;closeModals();render();save()};
+  $('#e_dup').onclick=()=>{const k=JSON.parse(JSON.stringify(c));k.id=uid();const[x,y]=freeSpot(k.w,k.h);k.x=x;k.y=y;page().controls.push(k);selId=k.id;closeModals();render();save()};
+  $('#editModal').classList.add('on');
+}
+
+// ---------- bar & menus ----------
+function closeModals(){document.querySelectorAll('.modal').forEach(m=>m.classList.remove('on'))}
+document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m||e.target.hasAttribute('data-close'))closeModals()}));
+$('#tabs').addEventListener('click',e=>{const t=e.target.closest('.tab');if(!t)return;S.cur=+t.dataset.p;selId=null;render();save()});
+$('#editBtn').onclick=()=>{editing=!editing;selId=null;$('#editBtn').classList.toggle('on',editing);$('#editBtn').textContent=editing?'Terminé':'Éditer';$('#addBtn').style.display=editing?'':'none';render();if(editing)toast('Glisse pour déplacer · coin orange pour redimensionner · touche pour régler')};
+$('#addBtn').onclick=()=>$('#addModal').classList.add('on');
+document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{closeModals();addControl(b.dataset.add)});
+$('#menuBtn').onclick=()=>{$('#pageName').value=page().name;$('#colsSel').value=S.cols;$('#menuModal').classList.add('on')};
+$('#colsSel').innerHTML=[4,5,6,7,8,9,10,12,14,16].map(n=>`<option>${n}</option>`).join('');
+$('#colsSel').onchange=e=>{S.cols=+e.target.value;for(const p of S.pages)for(const c of p.controls){c.w=Math.min(c.w,S.cols);c.x=Math.min(c.x,S.cols-c.w)}render();save()};
+$('#outSel').onchange=e=>setOut(midi&&midi.outputs.get(e.target.value)||null);
+$('#inSel').onchange=e=>setIn(midi&&midi.inputs.get(e.target.value)||null);
+$('#pageName').oninput=e=>{page().name=e.target.value.slice(0,20)||'Page';render();save()};
+$('#pageAdd').onclick=()=>{S.pages.push({name:'Page '+(S.pages.length+1),controls:[]});S.cur=S.pages.length-1;closeModals();render();save()};
+$('#pageDup').onclick=()=>{const p=JSON.parse(JSON.stringify(page()));p.name+=' (copie)';p.controls.forEach(c=>c.id=uid());S.pages.splice(S.cur+1,0,p);S.cur++;closeModals();render();save()};
+$('#pageDel').onclick=()=>{if(S.pages.length<2){toast('Il faut au moins une page');return}if(!confirmTwice('pageDel'))return;S.pages.splice(S.cur,1);S.cur=Math.max(0,S.cur-1);closeModals();render();save()};
+$('#resetBtn').onclick=()=>{if(!confirmTwice('resetBtn'))return;S=defaultState();closeModals();render();save();refreshPorts()};
+let armed=null;
+function confirmTwice(id){if(armed===id){armed=null;return true}armed=id;toast('Touche encore pour confirmer');setTimeout(()=>{if(armed===id)armed=null},2500);return false}
+$('#exportBtn').onclick=()=>{
+  const blob=new Blob([JSON.stringify({cols:S.cols,pages:S.pages},null,1)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='controleur-midi.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+$('#importBtn').onclick=()=>$('#fileIn').click();
+$('#fileIn').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{const d=JSON.parse(await f.text());if(!Array.isArray(d.pages))throw 0;S.pages=d.pages;S.cols=d.cols||8;S.cur=0;closeModals();render();save();toast('Disposition importée')}
+  catch(err){toast('Fichier invalide')}
+  e.target.value='';
+};
+$('#fsBtn').onclick=async()=>{try{document.fullscreenElement?await document.exitFullscreen():await document.documentElement.requestFullscreen()}catch(e){}closeModals()};
+// garder l'écran allumé
+let lock=null;async function wake(){try{lock=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()});wake();
+addEventListener('resize',()=>render());
+document.addEventListener('contextmenu',e=>e.preventDefault());
+
+render();initMidi();
+</script>
+</body>
+</html>
